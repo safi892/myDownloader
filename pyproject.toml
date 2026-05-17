@@ -1,0 +1,36 @@
+[project]
+name = "simpledownloader"
+version = "1.0.0"
+description = "YouTube Video & Playlist Downloader with yt-dlp + FFmpeg"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    { name = "Developer", email = "dev@example.com" }
+]
+dependencies = [
+    "yt-dlp>=2024.10.0",
+    "customtkinter>=5.2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.4.0",
+    "mypy>=1.10.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv]
+dev-dependencies = []
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false

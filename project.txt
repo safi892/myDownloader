@@ -1,0 +1,121 @@
+
+
+# Project Prompt: YouTube Video & Playlist Downloader with yt-dlp + FFmpeg
+
+## 1. Project Overview
+Build a tool that allows a user to paste a YouTube link (single video or full playlist) and automatically:
+- Identify the best available video-only stream (highest resolution, e.g., 1080p, 4K, without audio).
+- Identify the best available audio-only stream (highest bitrate, e.g., 128kbps or 160kbps Opus/AAC).
+- Download both streams separately using **yt-dlp**.
+- Merge (mux) them into a single .mp4 (or .mkv) container using **FFmpeg**.
+- Save the final merged video to a user-defined or default output folder.
+- Handle playlists by iterating through all videos and applying the same process to each one.
+
+The entire process should be transparent, display progress, and require minimal user input beyond the URL.
+
+## 2. Core Features
+- **URL Input** – Accept a standard YouTube URL:
+  - Single video (e.g., `https://www.youtube.com/watch?v=...`)
+  - Playlist (e.g., `https://www.youtube.com/playlist?list=...`)
+- **Best Quality Selection** – Automatically detect and select:
+  - Best video stream (typically VP9/AV1 up to 4K, no audio)
+  - Best audio stream (Opus, AAC, etc.)
+- **Parallel/Separate Downloading** – Download video and audio streams simultaneously using yt-dlp with appropriate format selectors.
+- **Merging with FFmpeg** – After both streams are fully downloaded, invoke FFmpeg to merge them with the command:  
+  `ffmpeg -i video_only_file -i audio_only_file -c copy -map 0:v:0 -map 1:a:0 final_output.mp4`
+- **Playlist Support** – Detect if the URL is a playlist and process each video one by one (with clear numbering and progress).
+- **Output Management** – Save merged file in a chosen directory with a clean, descriptive filename (video title + optional resolution tag).
+- **Error Handling** – Graceful handling of missing dependencies (yt-dlp, ffmpeg not found), invalid URLs, network errors, and incomplete downloads.
+- **Logging / Progress** – Show download progress (percentage, speed, ETA) for each stream, and display merge status.
+
+## 3. Technical Requirements
+
+| Component | Tool / Library | Notes |
+|-----------|---------------|-------|
+| Download backend | `yt-dlp` (command‑line or Python library) | Must be installed and accessible on the system |
+| Merging | `FFmpeg` (command‑line) | Must be in system PATH; used with the `-c copy` codec option to avoid re‑encoding |
+| Programming language | Python 3.8+ | Recommended for ease of integration |
+| Python libraries (optional) | `subprocess` to call yt-dlp and FFmpeg; `tkinter`, `rich`, or `customtkinter` for GUI; `yt-dlp` as a Python module for finer control | |
+| GUI (if any) | Simple interface: text area for URL, "Download" button, progress bar, log panel | Could also be a terminal-based application with `argparse` |
+| OS compatibility | Windows, macOS, Linux | Ensure path handling works across platforms |
+
+## 4. Detailed Workflow
+
+1. **User launches application.**
+2. **Dependency check** – Verify that `yt-dlp` and `ffmpeg` are available. If not, show a clear error message.
+3. **User pastes a YouTube URL** and clicks “Download”.
+4. **URL validation** – Check if the link is a single video or a playlist.
+5. **Metadata extraction** (via yt-dlp):
+   - For a single video: retrieve video title, list of available formats.
+   - For a playlist: retrieve list of video URLs (and optionally titles).
+6. **Format selection logic**:
+   - Use yt-dlp’s format string `bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best` but **instruct yt-dlp to keep video and audio as separate files** (using `--keep-video` or manual download of two specific format IDs).
+   - Programmatically fetch the best video‑only format ID and best audio‑only format ID (by parsing `yt-dlp --list-formats` or via the Python API).
+7. **Download phase**:
+   - Download video stream: `yt-dlp -f <video_format_id> -o "video_temp.%(ext)s" <URL>`
+   - Download audio stream: `yt-dlp -f <audio_format_id> -o "audio_temp.%(ext)s" <URL>`
+   - Show progress bars for each.
+8. **Merge phase**:
+   - Construct FFmpeg command:  
+     `ffmpeg -i video_temp.webm -i audio_temp.m4a -c copy -map 0:v:0 -map 1:a:0 "output/<sanitized_title>.mp4"`
+   - Execute and wait for completion. Show success/failure.
+9. **Cleanup** – Remove temporary video and audio files after successful merge.
+10. **Playlist iteration** – If playlist, loop through all entries, repeating steps 4‑9. Display overall progress (e.g., “Processing 5/12”).
+
+## 5. User Interface (UI) – Simple GUI Sketch
+
+- **Main window**:
+  - Title: "YouTube Video & Playlist Downloader"
+  - Label: "Paste YouTube URL here:"
+  - Text entry field (wide, single line or multiline)
+  - "Browse" button to select output folder (default: `./downloads`)
+  - "Download" button
+  - Progress bar (indeterminate or determinate if possible)
+  - Log/Status text area (showing messages: “Downloading video stream…”, “Merging…”, “Completed!”, errors, etc.)
+- **Optional**: Settings dropdown to specify maximum resolution (e.g., “Best”, “1080p”, “4K”), file container (mp4/mkv), etc.
+
+## 6. Output and File Naming
+
+- **Format**: MP4 container, H.264/VP9/AV1 video codec (copied), AAC/Opus audio codec (copied).
+- **Filename**: Based on the video title, sanitized (replace invalid characters) + optional quality tag.  
+  Example: `The Avengers - Endgame Trailer (2019) [1080p].mp4`
+- **Playlist**: Each video saved inside the same output folder with the same naming logic. Consider creating a subfolder named after the playlist title if available.
+
+## 7. Error Handling & Edge Cases
+
+| Situation | Handling |
+|-----------|----------|
+| `yt-dlp` or `ffmpeg` not found | Show dialog: “yt-dlp/FFmpeg not found. Please install and add to PATH.” |
+| Internet connection lost | Retry up to 3 times with exponential backoff; show meaningful error message. |
+| Invalid URL or unsupported website | Inform user: “The provided URL is not a valid YouTube video or playlist.” |
+| Video/audio stream not available separately | Fallback to downloading best combined stream (e.g., when video already contains audio) and skip merge. |
+| Disk full | Catch exception, clean up temp files, notify user. |
+| FFmpeg merge failure | Keep temp files for manual inspection, log FFmpeg stderr. |
+
+## 8. Non-Functional Requirements
+- Storage: merged file size can be large (4K, 60fps); ensure sufficient disk space.
+- Performance: Download speed depends on user’s connection. No unnecessary re‑encoding.
+- Code maintainability: Separate modules for YouTube interaction, downloading, merging, UI.
+- Packaging: Provide as a standalone executable (PyInstaller) or a simple Python script with clear setup instructions.
+
+## 9. Acceptance Criteria
+1. Given a valid single YouTube video URL, the tool produces a playable merged video in the output folder.
+2. The merged video’s content and audio are synchronized, and quality matches the originally selected streams.
+3. A complete playlist link (e.g., 15 videos) results in 15 correctly merged files, each named appropriately.
+4. Temporary download files are removed after merging (unless merging fails).
+5. If dependencies are missing, the user receives a clear, non-technical message.
+6. The tool does not crash on network interruptions or invalid input.
+
+## 10. Development Steps (Implementation Plan)
+1. Set up Python environment, install `yt-dlp` via pip (or ensure system command is callable).
+2. Write a function to validate YouTube URLs and differentiate single vs playlist.
+3. Implement format extraction (parsing `yt-dlp -F` or using `yt_dlp` Python API) to select the best video‑only and audio‑only formats.
+4. Create download functions with progress hooks (using `yt-dlp` progress callbacks).
+5. Build the merging routine using `subprocess.run` with FFmpeg, handling return codes.
+6. Add playlist loop logic.
+7. Build a simple Tkinter GUI or CLI (argparse) with status updates.
+8. Package and test on multiple operating systems.
+
+---
+
+use uv package pmanager 
