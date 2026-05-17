@@ -7,12 +7,11 @@ from pathlib import Path
 
 from .config import AppConfig
 from .downloader import DownloadEngine
-from .exceptions import SimpleDownloaderError, DependencyError
+from .exceptions import SimpleDownloaderError
 from .merger import FFmpegMerger
 
 
 def setup_logging(verbose: bool = False) -> None:
-    """Configure logging"""
     level = logging.DEBUG if verbose else logging.INFO
     logging.basicConfig(
         level=level,
@@ -21,8 +20,27 @@ def setup_logging(verbose: bool = False) -> None:
     )
 
 
+def _process_video(
+    engine: DownloadEngine,
+    merger: FFmpegMerger,
+    url: str,
+    title: str,
+    output_dir: Path,
+    quality: str | None = None,
+) -> Path:
+    """Download a single video and merge to output_dir. Returns the output file path."""
+    logger = logging.getLogger(__name__)
+    video_path, _ = engine.download_video_streams(url, title, quality=quality)
+    safe = merger.sanitize_filename(title)
+    ext = engine.config.preferred_container
+    output_file = output_dir / f"{safe}.{ext}"
+    merger.merge_with_fallback(video_path, video_path, output_file)
+    engine.cleanup_temp_files(video_path)
+    logger.info(f"Saved: {output_file}")
+    return output_file
+
+
 def run_cli(args: argparse.Namespace) -> int:
-    """Run CLI download"""
     logger = logging.getLogger(__name__)
 
     try:
@@ -32,44 +50,26 @@ def run_cli(args: argparse.Namespace) -> int:
 
         config.output_dir.mkdir(parents=True, exist_ok=True)
 
-        engine = DownloadEngine(config)
-        merger = FFmpegMerger(config)
+        with DownloadEngine(config) as engine:
+            merger = FFmpegMerger(config)
 
-        logger.info(f"Downloading: {args.url}")
+            logger.info(f"Downloading: {args.url}")
 
-        is_playlist = DownloadEngine.is_playlist_url(args.url)
+            if engine.is_playlist_url(args.url):
+                videos = engine.get_playlist_videos(args.url)
+                logger.info(f"Found {len(videos)} videos in playlist")
 
-        if is_playlist:
-            videos = engine.get_playlist_videos(args.url)
-            logger.info(f"Found {len(videos)} videos in playlist")
-
-            for idx, video in enumerate(videos, start=1):
-                logger.info(f"Processing {idx}/{len(videos)}: {video.title}")
-
-                video_path, audio_path = engine.download_video_streams(
-                    video.url, f"{idx:03d}_{video.title}"
-                )
-
-                safe_title = merger.sanitize_filename(f"{idx:03d}_{video.title}")
-                output_file = config.output_dir / f"{safe_title}.{config.preferred_container}"
-
-                merger.merge_with_fallback(video_path, audio_path, output_file)
-                engine.cleanup_temp_files(video_path, audio_path)
-
-                logger.info(f"Saved: {output_file}")
-        else:
-            video_info = engine.get_video_info(args.url)
-            logger.info(f"Title: {video_info.title}")
-
-            video_path, audio_path = engine.download_video_streams(args.url, video_info.title)
-
-            safe_title = merger.sanitize_filename(video_info.title)
-            output_file = config.output_dir / f"{safe_title}.{config.preferred_container}"
-
-            merger.merge_with_fallback(video_path, audio_path, output_file)
-            engine.cleanup_temp_files(video_path, audio_path)
-
-            logger.info(f"Saved: {output_file}")
+                for idx, video in enumerate(videos, start=1):
+                    prefix = f"{idx:03d}_{video.title}"
+                    logger.info(f"Processing {idx}/{len(videos)}: {video.title}")
+                    try:
+                        _process_video(engine, merger, video.url, prefix, config.output_dir)
+                    except Exception as e:
+                        logger.warning(f"  Failed: {e}")
+            else:
+                info = engine.get_video_info(args.url)
+                logger.info(f"Title: {info.title}")
+                _process_video(engine, merger, args.url, info.title, config.output_dir)
 
         logger.info("Download complete!")
         return 0
@@ -86,7 +86,6 @@ def run_cli(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    """Main entry point"""
     parser = argparse.ArgumentParser(
         description="YouTube Video & Playlist Downloader with yt-dlp + FFmpeg",
         formatter_class=argparse.RawDescriptionHelpFormatter,
