@@ -10,6 +10,7 @@ authors = [
 dependencies = [
     "yt-dlp>=2024.10.0",
     "customtkinter>=5.2.0",
+    "pillow>=12.2.0",
 ]
 
 [project.optional-dependencies]

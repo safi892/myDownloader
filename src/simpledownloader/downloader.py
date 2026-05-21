@@ -1,5 +1,6 @@
 """Core download engine using yt-dlp"""
 
+import glob as glob_module
 import logging
 import os
 import re
@@ -7,7 +8,7 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Generator, Optional, Tuple
+from typing import Callable, Generator, List, Optional, Tuple
 
 import yt_dlp
 
@@ -138,7 +139,7 @@ class DownloadEngine:
 
     @staticmethod
     def is_playlist_url(url: str) -> bool:
-        return bool(re.search(r"playlist\?list=[\w-]+", url))
+        return "list=" in url
 
     @staticmethod
     def _format_selector_spec(quality: QualityOption) -> str:
@@ -177,25 +178,44 @@ class DownloadEngine:
         )
 
     def iter_playlist_videos(self, url: str) -> Generator[VideoInfo, None, None]:
+        # Extract playlist ID if present to ensure yt-dlp extracts the playlist
+        match = re.search(r"[&?]list=([^&]+)", url)
+        if match:
+            url = f"https://www.youtube.com/playlist?list={match.group(1)}"
+
         ydl_opts = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist"}
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=False)
                 if not info or info.get("_type") != "playlist":
+                    logger.warning("URL did not resolve to a playlist")
                     return
                 playlist_title = info.get("title")
                 entries = info.get("entries", [])
+                if not entries:
+                    logger.warning("Playlist returned 0 entries")
+                    return
                 for idx, entry in enumerate(entries, start=1):
-                    if entry:
-                        yield VideoInfo(
-                            id=entry.get("id", ""),
-                            title=entry.get("title", "Unknown"),
-                            url=entry.get("webpage_url") or entry.get("url") or url,
-                            is_playlist=False,
-                            playlist_index=idx,
-                            playlist_title=playlist_title,
-                            duration=entry.get("duration"),
-                        )
+                    if not entry:
+                        continue
+                    vid_id = entry.get("id", "")
+                    video_url = (
+                        entry.get("url")
+                        or entry.get("webpage_url")
+                        or f"https://www.youtube.com/watch?v={vid_id}"
+                    )
+                    thumb = entry.get("thumbnail")
+                    duration = entry.get("duration")
+                    yield VideoInfo(
+                        id=vid_id,
+                        title=entry.get("title", "Unknown"),
+                        url=video_url,
+                        is_playlist=False,
+                        playlist_index=idx,
+                        playlist_title=playlist_title,
+                        duration=duration,
+                        thumbnail=thumb,
+                    )
         except Exception as e:
             logger.exception("Failed to extract playlist")
             raise DownloadError(f"Failed to extract playlist: {str(e)}", url=url)
@@ -228,13 +248,22 @@ class DownloadEngine:
             status = d.get("status", "")
             if status == "downloading":
                 total = d.get("total_bytes") or d.get("total_bytes_estimate", 0)
+                speed_val = d.get("_speed_str")
+                eta_val = d.get("_eta_str")
+                extra = []
+                if speed_val:
+                    extra.append(speed_val.strip())
+                if eta_val:
+                    extra.append(f"ETA {eta_val.strip()}")
+                extra_str = f" ({' | '.join(extra)})" if extra else ""
+
                 if total:
                     total_bytes[0] = total
                     downloaded = d.get("downloaded_bytes", 0)
                     pct = min(int(downloaded / total * 100), 99)
-                    progress_callback(f"Downloading... {pct}%", downloaded / total)
+                    progress_callback(f"Downloading... {pct}%{extra_str}", downloaded / total)
                 else:
-                    progress_callback("Downloading... (estimating)", 0.5)
+                    progress_callback(f"Downloading... (estimating){extra_str}", 0.5)
             elif status == "finished":
                 progress_callback("Processing...", 0.95)
 
@@ -260,7 +289,8 @@ class DownloadEngine:
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                     ydl.download([url])
                 ext_glob = prefix.with_suffix(".*")
-                found = sorted(ext_glob.parent.glob(ext_glob.name))
+                escaped = glob_module.escape(prefix.name) + ".*"
+                found = sorted(ext_glob.parent.glob(escaped))
                 if found:
                     f = found[0]
                     if progress_callback:
